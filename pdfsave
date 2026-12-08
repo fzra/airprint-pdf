@@ -1,0 +1,13 @@
+#!/bin/sh
+# CUPS backend: save the job file exactly as received
+if [ $# -eq 0 ]; then
+  echo 'direct pdfsave "Unknown" "Save original PDF"'
+  exit 0
+fi
+OUT=/var/spool/cups-pdf/original
+mkdir -p "$OUT"
+TITLE=$(printf '%s' "$3" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-60)
+NAME="$(date +%Y%m%d-%H%M%S)_job$1_${TITLE}.pdf"
+if [ -n "$6" ]; then cp "$6" "$OUT/$NAME"; else cat > "$OUT/$NAME"; fi
+chmod 666 "$OUT/$NAME"
+exit 0
