@@ -1,13 +1,46 @@
 #!/bin/sh
-# CUPS backend: save the job file exactly as received
+# CUPS backend: save the job file exactly as received (no filtering).
+# Output: /var/spool/cups-pdf/original/YYYYMMDD-HHMMSS_job<id>_<title>.<ext>
+# Times are container time (UTC unless TZ is set on the container).
+# Backend args: job-id user title copies options [file]; CONTENT_TYPE is set by CUPS.
+
 if [ $# -eq 0 ]; then
   echo 'direct pdfsave "Unknown" "Save original PDF"'
   exit 0
 fi
+
 OUT=/var/spool/cups-pdf/original
-mkdir -p "$OUT"
-TITLE=$(printf '%s' "$3" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-60)
-NAME="$(date +%Y%m%d-%H%M%S)_job$1_${TITLE}.pdf"
-if [ -n "$6" ]; then cp "$6" "$OUT/$NAME"; else cat > "$OUT/$NAME"; fi
+
+case "$CONTENT_TYPE" in
+  application/pdf|"") EXT=pdf ;;
+  application/postscript) EXT=ps ;;
+  image/urf) EXT=urf ;;
+  image/jpeg) EXT=jpg ;;
+  image/png) EXT=png ;;
+  *) EXT=bin ;;
+esac
+
+# iOS sends URL-encoded titles ("ECM%20Data%20List"): turn %20 into space, then sanitise
+TITLE=$(printf '%s' "$3" | sed 's/%20/ /g' | tr -c 'A-Za-z0-9._-' '_' | cut -c1-60)
+NAME="$(date +%Y%m%d-%H%M%S)_job$1_${TITLE}.${EXT}"
+
+if ! mkdir -p "$OUT"; then
+  echo "ERROR: cannot create $OUT" >&2
+  exit 1   # CUPS_BACKEND_FAILED: job stays visible as failed instead of vanishing
+fi
+
+if [ -n "$6" ]; then
+  cp "$6" "$OUT/$NAME"
+else
+  cat > "$OUT/$NAME"
+fi
+RC=$?
+if [ $RC -ne 0 ]; then
+  echo "ERROR: could not write $OUT/$NAME" >&2
+  rm -f "$OUT/$NAME"
+  exit 1
+fi
+
 chmod 666 "$OUT/$NAME"
+echo "INFO: saved $NAME ($CONTENT_TYPE)" >&2
 exit 0
