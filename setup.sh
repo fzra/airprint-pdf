@@ -1,23 +1,30 @@
 #!/bin/sh
-# Rebuilds the running setup on ocr.dahlgrens.local exactly as it was done by hand
-# on 2026-12-08 (from shell history). Run as a sudoer from this repo directory.
+# Build and (re)start the AirPrint PDF printer on ocr.dahlgrens.local.
+# Run from this repo directory as a sudoer:  sudo ./setup.sh
+# Optional: sudo ADMIN_PASSWORD='...' ./setup.sh  (replaces the CUPS admin password)
 set -e
-IMG=thyrlian/air-pdf-printer
-docker pull $IMG
-docker rm -f air-pdf-printer 2>/dev/null || true
-docker run --network=host -d --name air-pdf-printer \
-  -v /mnt/datalists:/var/spool/cups-pdf $IMG
-sleep 5
-# Custom backend: keep the original PDF instead of cups-pdf's re-rendered copy
-docker cp pdfsave air-pdf-printer:/usr/lib/cups/backend/pdfsave
-docker exec air-pdf-printer chown root:root /usr/lib/cups/backend/pdfsave
-docker exec air-pdf-printer chmod 755 /usr/lib/cups/backend/pdfsave
-docker exec air-pdf-printer lpadmin -p PDF -E -v pdfsave:/ -m raw
-docker exec air-pdf-printer cupsctl BrowseLocalProtocols=none
-# Freeze into a local image and run that with auto-restart
-docker commit air-pdf-printer air-pdf-printer:pdfsave
-docker rm -f air-pdf-printer
+
+IMAGE=air-pdf-printer:pdfsave
+NAME=air-pdf-printer
+SHARE=/mnt/datalists
+
+# Refuse to start without the share, or PDFs would silently land on the VM's disk.
+if ! mountpoint -q "$SHARE"; then
+  echo "ERROR: $SHARE is not mounted (check /etc/fstab and the SMB credentials)." >&2
+  exit 1
+fi
+
+docker build --pull --build-arg ADMIN_PASSWORD="${ADMIN_PASSWORD:-}" -t "$IMAGE" .
+
+docker rm -f "$NAME" 2>/dev/null || true
 docker run --network=host -d --restart unless-stopped \
-  -v /mnt/datalists:/var/spool/cups-pdf \
-  --name air-pdf-printer air-pdf-printer:pdfsave
-docker exec air-pdf-printer lpstat -v
+  -v "$SHARE":/var/spool/cups-pdf \
+  --name "$NAME" "$IMAGE"
+
+# Wait for CUPS inside the container, then show the queue
+i=0
+until docker exec "$NAME" lpstat -r 2>/dev/null | grep -q running; do
+  i=$((i + 1)); [ $i -le 30 ] || { echo "ERROR: CUPS did not start" >&2; exit 1; }
+  sleep 1
+done
+docker exec "$NAME" lpstat -v
